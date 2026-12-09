@@ -31,16 +31,32 @@ p.sub{color:#c9d0e2;text-align:center;margin:0 0 20px}
 .sw{width:46px;height:26px;border-radius:13px;background:#3a4156;position:relative}.sw.on{background:var(--ac)}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.15s}.sw.on::after{left:23px}
 .lb{padding:10px 18px 6px;color:var(--mu);font-size:14px}
+.chips{display:flex;gap:8px;padding:6px 14px;overflow-x:auto}.chip{flex:none;background:var(--card);color:var(--tx);border:0;border-radius:18px;padding:8px 16px;font-size:14px}.chip.on{background:var(--ac)}
+.fi{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;margin:2px 10px}.fi.sel{background:#1b2547}
+.fb{width:40px;height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:none;color:#fff}
+.fi .n{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fi .m{font-size:13px;color:var(--mu);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fi>div:nth-child(2){flex:1;min-width:0}
+.chk{color:var(--ac);font-size:22px}
+#flist{flex:1;overflow:auto}#fbtn{padding:12px 20px 16px}#q{display:none;margin:4px 14px;padding:12px;border-radius:10px;border:0;background:var(--card);color:var(--tx);font-size:16px;user-select:text}
+.perm{padding:40px 30px;text-align:center;line-height:1.5;color:#c9d0e2}
 </style></head><body>
 
 <div id="start" class="screen on">
  <div style="flex:.6"></div>
  <svg width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="#4aa3ff" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
  <h1>3D Model<br>Viewer</h1><p class="sub">Открывайте и просматривайте<br>3D-модели на Android</p>
- <button class="btn" onclick="Android.pick()">📂 Открыть файл</button>
+ <button class="btn" onclick="openFiles()">📂 Открыть файл</button>
+ <div class="lb" style="text-decoration:underline" onclick="Android.pick()">или выбрать через системное окно</div>
  <div class="lb" style="width:100%;max-width:420px">Встроенные модели</div>
  <div class="list" id="bundled"></div>
- <div class="lb">GLB · GLTF · OBJ · FBX · STL · .blend (через сборку)</div>
+ <div class="lb">GLB · GLTF · OBJ · FBX · STL</div>
+</div>
+
+<div id="files" class="screen">
+ <div class="top"><button class="ic" onclick="onBack()">←</button><span class="t">Выбор файла</span><button class="ic" onclick="toggleSearch()">🔍</button></div>
+ <input id="q" placeholder="Поиск по имени" oninput="renderFiles()">
+ <div class="chips" id="chips"></div>
+ <div id="flist"></div>
+ <div id="fbtn"><button class="btn" id="openBtn" style="max-width:none;opacity:.4" onclick="openSelected()">Открыть</button></div>
 </div>
 
 <div id="viewer" class="screen">
@@ -127,15 +143,16 @@ window.cycleLight=()=>{S.light=(S.light+1)%3;save();applyLight();applyAll()};
 window.openSet=o=>{show(o?'set':'viewer');if(!o)setTimeout(resize,50)};
 window.resetView=()=>{ if(!model)return;const r=1.9;cam.position.set(r*1.1,r*.7,r*1.3);ctl.target.set(0,0,0);ctl.update()};
 window.shot=()=>{const a=document.createElement('a');a.href=renderer.domElement.toDataURL('image/png');a.download='model.png';a.click()};
-window.onBack=()=>{const on=document.querySelector('.screen.on').id;if(on==='set'){openSet(0);return true}if(on==='viewer'){show('start');return true}return false};
+window.onBack=()=>{const on=document.querySelector('.screen.on').id;if(on==='set'){openSet(0);return true}if(on==='viewer'){show(from);return true}if(on==='files'){show('start');return true}return false};
 
 // bundled models
 (()=>{try{const l=Android.models().split('|').filter(Boolean);const box=$('#bundled');
  if(!l.length)box.innerHTML='<div class="item" style="color:#8a93a8">Положи .blend/.glb в папку models/ репозитория — сборка вошьёт их в APK</div>';
- l.forEach(n=>{const d=document.createElement('div');d.className='item';d.textContent=n;d.onclick=()=>openModel(n,'/assets/models/'+encodeURIComponent(n));box.append(d)})}catch(e){}})();
+ l.forEach(n=>{const d=document.createElement('div');d.className='item';d.textContent=n;d.onclick=()=>openModel(n,'/assets/models/'+encodeURIComponent(n),'start');box.append(d)})}catch(e){}})();
 
 const busy=(h)=>{const b=$('#busy');b.style.display=h?'flex':'none';b.innerHTML=h||''};
-window.openModel=async(name,url)=>{
+let from='start';
+window.openModel=async(name,url,src)=>{from=src||'start';
   show('viewer');$('#title').textContent=name;busy('Загрузка модели…<br>текстуры и материалы подгружаются автоматически');resize();
   const ext=name.split('.').pop().toLowerCase();
   try{
@@ -161,5 +178,29 @@ window.openModel=async(name,url)=>{
     $('#info').textContent=`${Math.round(tris).toLocaleString('ru')} полиг.\n${tex} текстур`;busy('');
   }catch(e){busy('⚠ '+(e.message||e))}
 };
+
+// ---- файловый менеджер ----
+let ALL=[],filt='Все',selP=null;
+const COL={glb:'#2f6bff',gltf:'#7b3fe4',obj:'#4f87a8',fbx:'#1e9e63',stl:'#7b8294',blend:'#e8812d'};
+const fmt=b=>b>1048576?(b/1048576).toFixed(1).replace('.',',')+' МБ':Math.max(1,Math.round(b/1024))+' КБ';
+window.openFiles=()=>{show('files');refresh()};
+window.refresh=()=>{ if(!$('#files').classList.contains('on'))return;
+  if(!Android.hasAccess()){$('#flist').innerHTML='<div class="perm">Чтобы найти 3D-модели на телефоне, нужен доступ к файлам.<br><br><button class="btn" onclick="Android.requestAccess()">Разрешить доступ</button></div>';return}
+  $('#flist').innerHTML='<div class="perm">Поиск моделей…</div>';Android.scan()};
+window.onFiles=j=>{ALL=JSON.parse(j);renderFiles()};
+window.toggleSearch=()=>{const q=$('#q');q.style.display=q.style.display==='block'?'none':'block';if(q.style.display==='block')q.focus();else{q.value='';renderFiles()}};
+window.renderFiles=()=>{
+  $('#chips').innerHTML=['Все','GLB','GLTF','OBJ','FBX','STL','BLEND'].map(c=>`<button class="chip ${c===filt?'on':''}" data-c="${c}">${c}</button>`).join('');
+  $('#chips').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{filt=b.dataset.c;renderFiles()});
+  const q=$('#q').value.toLowerCase();
+  const L=ALL.filter(f=>(filt==='Все'||f.n.toLowerCase().endsWith('.'+filt.toLowerCase()))&&f.n.toLowerCase().includes(q));
+  const box=$('#flist');box.innerHTML=L.length?'':'<div class="perm">Моделей не найдено</div>';
+  L.forEach(f=>{const e=f.n.split('.').pop().toLowerCase();const d=document.createElement('div');d.className='fi'+(f.p===selP?' sel':'');
+    d.innerHTML=`<div class="fb" style="background:${COL[e]||'#555'}">${e.toUpperCase()}</div><div><div class="n"></div><div class="m">${fmt(f.s)} · ${'' }</div></div>${f.p===selP?'<div class="chk">✔</div>':''}`;
+    d.querySelector('.n').textContent=f.n;d.querySelector('.m').textContent=fmt(f.s)+' · '+f.d;
+    d.onclick=()=>{if(selP===f.p)return openSelected();selP=f.p;renderFiles()};
+    d.ondblclick=()=>openSelected();box.append(d)});
+  const b=$('#openBtn');b.style.opacity=selP?1:.4};
+window.openSelected=()=>{if(!selP)return;const f=ALL.find(x=>x.p===selP);if(!f)return;Android.select(f.p);openModel(f.n,'/model/current?t='+Date.now(),'files')};
 applyLight();applyAll();
 </script></body></html>
